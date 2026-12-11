@@ -1,0 +1,33 @@
+{
+  "missing_sentinels": [-999.0, -9999.0, 99999.0],
+  "zero_variance_eps": 1e-12,
+  "physical_bounds": {
+    "steep_moisture_pct": [18.0, 58.0],
+    "bed_air_temp_c": [6.0, 34.0],
+    "turn_cycle_per_day": [0.5, 12.0],
+    "co2_vol_pct": [0.02, 7.5],
+    "oxygen_uptake_ml_kg_h": [15.0, 360.0],
+    "extract_yield_pct": [55.0, 92.0]
+  },
+  "stall_rules": {
+    "min_turn_cycle_active": 0.5,
+    "co2_stall_spike_pct": 5.8,
+    "temp_hotspot_c": 29.5,
+    "quarantine_weight_factor": 0.0,
+    "degraded_weight_factor": 0.2
+  },
+  "long_tail_cultivars": {
+    "winter_high_protein": {
+      "steep_moisture_max_pct": 52.5,
+      "co2_vol_max_pct": 3.4,
+      "oxygen_uptake_max": 260.0,
+      "germination_hour_max": 138.0
+    },
+    "munich_amber": {
+      "steep_moisture_max_pct": 50.0,
+      "co2_vol_max_pct": 3.1,
+      "oxygen_uptake_max": 240.0,
+      "germination_hour_max": 136.0
+    }
+  }
+}

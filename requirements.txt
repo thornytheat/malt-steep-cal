@@ -1,0 +1,2 @@
+# Python 3.11 standard library only; no external packages required.
+# All numerical reduction, HTTP serving, SQLite persistence, and testing use built-in modules.
