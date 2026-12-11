@@ -36,29 +36,32 @@
 2. **空槽位零稀释**：向批次注入任意数量的 `is_padding=True`、`chamber_state="empty"` 或 `grain_mass_kg <= 0` 槽位，有效总权重 `W_sum`、特征均值、梯度向量与更新权重均保持不变。
 3. **边界半开不重算**：`germination_hour == window_end_h` 属于下一窗口，在当前窗口中被裁剪；`germination_hour == window_start_h` 保留在当前窗口。
 4. **极端尺度安全**：特征值达到 `1e120` 或低至 `1e-120` 时，缩放输出全部为有限浮点数（无 `NaN`/`Inf`），且不发生全零塌缩。
-5. **换版状态隔离**：切换 `rule_version` 后，旧规则的累积梯度、Gram 矩阵、样本计数与有效权重全部清零；未完成重置时拒绝混入不同版本的微批。
+5. **换版状态隔离与快照不可变**：切换 `rule_version` 后，旧规则的累积梯度、Gram 矩阵、样本计数与有效权重全部清零；未完成重置时拒绝混入不同版本的微批。同一规则名（`rule_version` 令牌）以新参数重新发布时，不得覆盖旧快照：每次内容不同的发布都追加一条不可变规则快照（首版快照键等于规则名，后续版本生成 `<name>@rev<N>-<digest>` 快照键与单调 `rule_revision`）。已提交分片、检查点与回执永久绑定其产出时的快照键；按规则名提交永远解析到该名最新快照（新工艺即时生效），而撤回历史批次一律按分片绑定的旧快照冻结参数重放，对账结果与原工艺从未接收该批完全一致。
 6. **批前后残差守恒**：合法步长下，加权岭回归目标函数在更新后不劣于更新前（在最优解邻域内保持在数值容差以内），且 `active_weight + quarantined_weight + degraded_lost_weight == eligible_input_weight`。
+7. **幂等载荷绑定**：`idempotency_receipts` 除 `idempotency_key` 外还保存规范化请求摘要（覆盖 `shard_id`、`chunk_size`、`rule_version` 令牌与归一化 `samples`，不含乐观锁修订号）。同键同载荷的原样重试（即使发生在换版之后）返回原回执且不新增任何记录；同键但采样或载荷变化时返回 `409 Conflict`（`code="idempotency_conflict"`，`detail_code="idempotency_payload_mismatch"`），绝不用原回执冒充新采样结果。
 
 ## 3. HTTP API 契约
 
 所有请求与响应均采用 UTF-8 编码 JSON（`application/json; charset=utf-8`）。
 
 - `GET /healthz` -> `200 OK`
-  - 返回 `{"status": "ok", "active_rule_version": "...", "current_revision": 0}`
+  - 返回 `{"status": "ok", "active_rule_version": "<稳定规则名>", "active_version_id": "<不可变快照键>", "active_rule_revision": <int>, "current_revision": 0}`；`active_rule_version` 是发布/上报使用的规则名（同名改参数后不变），`active_version_id` 是回执与入账权重实际归属的不可变快照键。
 - `GET /routes` -> `200 OK`
   - 返回已注册路由列表与简要说明。
 - `POST /malting/batches/align` -> `200 OK` / `400 Bad Request` / `409 Conflict`
   - 请求体：`{"shard_id": "...", "idempotency_key": "...", "rule_version": "...", "expected_revision": 0, "chunk_size": 4, "samples": [...]}`
-  - 重复提交相同 `idempotency_key` 返回原始结果并标记 `"idempotent_replay": true`。
-  - `expected_revision` 与账本当前修订号不一致时返回 `409 Conflict`。
+  - 重复提交相同 `idempotency_key` 且规范化载荷摘要一致时返回原始结果并标记 `"idempotent_replay": true`，不新增分片/检查点/回执记录；换版后的原样重试同样命中原回执，回执中的 `rule_version`/`version_id` 仍是原快照。
+  - 相同 `idempotency_key` 但采样（或 `shard_id`/`chunk_size`/规则令牌）变化时返回 `409 Conflict`，`code="idempotency_conflict"`、`detail_code="idempotency_payload_mismatch"`，原回执与原账保持不变。
+  - `expected_revision` 与该快照链当前修订号不一致时返回 `409 Conflict`（`code="revision_conflict"`）。
+  - 成功回执额外携带 `version_id`、`rule_name`、`rule_revision`、`request_digest`，且 `rule_version`（快照键）与同次写入的 `batch_checkpoints.rule_version` 完全一致。
 - `GET /malting/checkpoints?rule_version=...&limit=20` -> `200 OK`
-  - 返回按修订号倒序排列的检查点列表。
+  - 返回按修订号倒序排列的检查点列表；`rule_version` 可传稳定规则名（仅首版快照键与名相同）或回执中的不可变快照键。
 - `POST /malting/shards/retract` -> `200 OK` / `404 Not Found` / `409 Conflict`
   - 请求体：`{"shard_id": "...", "reason": "...", "expected_revision": 1}`
-  - 撤回指定分片并重放剩余分片，返回回滚后的新修订检查点与权重摘要。
+  - 撤回指定分片并重放其所属**不可变规则快照**下的剩余 `active` 分片，返回回滚后的新修订检查点与权重摘要；结果等价于该工艺从未接收过被撤回分片。
 - `POST /malting/rules/publish` -> `200 OK` / `400 Bad Request`
   - 请求体：`{"rule_version": "...", "means": [...], "stds": [...], "ridge_alpha": 0.1, "learning_rate": 0.15, "max_grad_norm": 10.0}`
-  - 注册并激活新制麦规则版本，重置当前权重与累积态基线。
+  - 注册并激活新制麦规则版本，重置当前权重与累积态基线。`rule_version` 作为稳定规则名：首次发布生成同名不可变快照（`rule_revision=1`）；同名且内容相同的重复发布幂等返回原快照；同名但参数/基线改变时追加 `rule_revision` 递增的新不可变快照并激活，旧快照及其历史批次账目不被改写。响应回显 `rule_version`（规则名）并提供 `version_id`（快照键）与 `rule_revision`。
 
 ## 4. CLI 契约
 

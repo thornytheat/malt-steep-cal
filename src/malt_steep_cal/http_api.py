@@ -9,7 +9,7 @@ from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 from .enzyme_accum.contracts import RuleVersionMismatchError
-from .malthouse_db.contracts import RevisionConflictError, ShardNotFoundError
+from .malthouse_db.contracts import IdempotencyPayloadConflictError, RevisionConflictError, ShardNotFoundError
 from .pipeline import MaltingCalibrationPipeline
 
 ROUTE_CATALOG: list[dict[str, str]] = [
@@ -27,6 +27,9 @@ class MaltingHTTPServer(ThreadingHTTPServer):
 
     daemon_threads = True
     allow_reuse_address = True
+    # Large synchronized report bursts (e.g. 600 germination boxes retrying
+    # together during a process switch) must not overflow the accept queue.
+    request_queue_size = 256
 
     def __init__(
         self,
@@ -110,12 +113,26 @@ class MaltingRequestHandler(BaseHTTPRequestHandler):
                 self._handle_publish_rule(body)
                 return
             self._send_json(HTTPStatus.NOT_FOUND, {"error": f"Unknown route: {path}"})
+        except IdempotencyPayloadConflictError as exc:
+            self._send_json(
+                HTTPStatus.CONFLICT,
+                {"error": str(exc), "code": "idempotency_conflict",
+                 "detail_code": "idempotency_payload_mismatch"},
+            )
         except RevisionConflictError as exc:
             self._send_json(HTTPStatus.CONFLICT, {"error": str(exc), "code": "revision_conflict"})
         except ShardNotFoundError as exc:
             self._send_json(HTTPStatus.NOT_FOUND, {"error": str(exc), "code": "shard_not_found"})
         except (ValueError, KeyError, TypeError, RuleVersionMismatchError) as exc:
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc), "code": "invalid_request"})
+        except Exception as exc:  # noqa: BLE001 - always answer JSON so boxes never lose the receipt silently
+            import traceback
+
+            traceback.print_exc()
+            self._send_json(
+                HTTPStatus.INTERNAL_SERVER_ERROR,
+                {"error": f"internal calibration ledger error: {type(exc).__name__}", "code": "internal_error"},
+            )
 
     def _handle_align(self, body: dict[str, Any]) -> None:
         shard_id = str(body.get("shard_id", "")).strip()

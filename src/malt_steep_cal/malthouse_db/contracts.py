@@ -10,13 +10,32 @@ class RevisionConflictError(RuntimeError):
     """Raised when optimistic lock expected_revision does not match current ledger revision."""
 
 
+class IdempotencyConflictError(ValueError):
+    """Raised when an idempotency key is reused with a different request payload.
+
+    The original receipt is bound to the exact canonical submission (including the
+    sampled payload); a changed sampling set must never reuse that receipt.
+    """
+
+
+# Descriptive alias used by the version-switch reconciliation path.
+IdempotencyPayloadConflictError = IdempotencyConflictError
+
+
 class ShardNotFoundError(KeyError):
     """Raised when attempting to retract an unknown or already-retracted shard."""
 
 
 @dataclass(frozen=True)
 class RuleRecord:
-    """Persisted malting rule version definition and initial model baseline."""
+    """Persisted immutable malting rule snapshot and its frozen model baseline.
+
+    ``rule_version`` is the immutable snapshot key threaded through the whole
+    numerical stack.  For the first snapshot published under a client-facing
+    rule name it equals ``rule_name``; later revisions of the same named rule
+    receive a unique minted key so historical batches keep their original frozen
+    profile and baseline forever.
+    """
 
     rule_version: str
     profile_dict: dict[str, Any]
@@ -24,6 +43,14 @@ class RuleRecord:
     initial_bias: float
     is_active: bool
     created_at: str
+    rule_name: str = ""
+    rule_revision: int = 1
+    content_digest: str = ""
+
+    @property
+    def version_id(self) -> str:
+        """Explicit alias for the immutable snapshot key."""
+        return self.rule_version
 
 
 @dataclass(frozen=True)
@@ -88,3 +115,4 @@ class CommitReceipt:
     revision: int
     idempotent_replay: bool
     response_payload: dict[str, Any]
+    request_digest: str = ""

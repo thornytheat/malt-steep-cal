@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from decimal import Decimal, localcontext
 import math
+import threading
 from typing import Sequence
 
 from malt_steep_cal.steep_intake.contracts import FEATURE_NAMES, MaskedSample
@@ -18,19 +19,24 @@ class BarleyScaleService:
 
     def __init__(self, profiles: Sequence[ScalerProfile] = ()) -> None:
         self._profiles: dict[str, ScalerProfile] = {}
+        self._profiles_lock = threading.RLock()
         for profile in profiles:
             self.register_profile(profile)
 
     def register_profile(self, profile: ScalerProfile) -> None:
-        self._profiles[profile.rule_version] = profile
+        with self._profiles_lock:
+            self._profiles[profile.rule_version] = profile
 
     def get_profile(self, rule_version: str) -> ScalerProfile:
-        if rule_version not in self._profiles:
+        with self._profiles_lock:
+            profile = self._profiles.get(rule_version)
+        if profile is None:
             raise KeyError(f"Unknown malting rule version: {rule_version}")
-        return self._profiles[rule_version]
+        return profile
 
     def list_versions(self) -> tuple[str, ...]:
-        return tuple(sorted(self._profiles.keys()))
+        with self._profiles_lock:
+            return tuple(sorted(self._profiles.keys()))
 
     @staticmethod
     def is_missing_value(value: float | None, sentinels: Sequence[float]) -> bool:

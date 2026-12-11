@@ -3,6 +3,8 @@
 from .contracts import (
     CheckpointRecord,
     CommitReceipt,
+    IdempotencyConflictError,
+    IdempotencyPayloadConflictError,
     RevisionConflictError,
     RuleRecord,
     ShardNotFoundError,
@@ -13,6 +15,8 @@ from .service import MalthouseLedgerService
 __all__ = [
     "CheckpointRecord",
     "CommitReceipt",
+    "IdempotencyConflictError",
+    "IdempotencyPayloadConflictError",
     "RevisionConflictError",
     "RuleRecord",
     "ShardNotFoundError",
